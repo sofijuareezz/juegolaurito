@@ -1,0 +1,909 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>El derrumbe de la escuela</title>
+<link rel="icon" href="favicon.webp">
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100vh; height: 100dvh; overflow: hidden;
+    display: flex; flex-direction: column;
+    font-family: "Trebuchet MS", Verdana, sans-serif;
+    background: #15171a; color: #f2efe6;
+  }
+
+  /* Barra superior: objetivo a la izquierda, cronómetro GRANDE al centro, inventario a la derecha */
+  #hud {
+    display: none; flex: none; flex-wrap: wrap;
+    align-items: center; justify-content: space-between; gap: 4px 16px;
+    padding: 8px 14px; background: #000;
+  }
+  #objetivo  { order: 1; flex: 1 1 0; font-size: clamp(13px, 1.8vw, 16px); }
+  #timer     { order: 2; flex: 0 0 auto; }
+  #relleno   { order: 3; flex: 1 1 0; }   /* equilibra el objetivo para que el cronómetro quede centrado */
+
+  /* CAMBIO: cronómetro mucho más grande y visible */
+  #timer {
+    font-size: clamp(44px, 10vw, 84px); line-height: 1; font-weight: 900; letter-spacing: 2px;
+    font-variant-numeric: tabular-nums; color: #ffe27a;
+    text-shadow: 0 0 14px rgba(255, 226, 122, .55);
+    padding: 4px 24px; border: 3px solid currentColor; border-radius: 14px;
+    background: rgba(255, 255, 255, .06);
+  }
+  #timer.rojo { color: #ff4d3d; text-shadow: 0 0 16px rgba(255, 77, 61, .8); animation: parpadeo .5s infinite; }
+  @keyframes parpadeo { 50% { opacity: .35; } }
+  @media (max-width: 700px) {
+    #timer { order: -1; flex-basis: 100%; text-align: center; }
+    #objetivo { flex: 1 1 100%; text-align: center; }
+    #relleno { display: none; }
+  }
+
+  /* Escena: la foto ocupa el espacio libre y se ve ENTERA (sin recortes);
+     los bordes se rellenan con la misma foto desenfocada */
+  #escena { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  #foto { flex: 1; min-height: 0; position: relative; background: #000; overflow: hidden; }
+  /* Dos capas de foto: una se desvanece y la otra aparece (fundido). Cada capa lleva su fondo desenfocado. */
+  .capa { position: absolute; inset: 0; opacity: 0; transition: opacity .6s ease; }
+  .capa.activa { opacity: 1; }
+  .capa::before {
+    content: ""; position: absolute; inset: -30px;
+    background: var(--img) center / cover no-repeat; filter: blur(20px) brightness(.45);
+  }
+  .capa::after { content: ""; position: absolute; inset: 0; background: var(--img) center / contain no-repeat; }
+
+  /* Viñeta oscura en los bordes; con poco tiempo late en rojo */
+  #vineta {
+    position: absolute; inset: 0; pointer-events: none;
+    box-shadow: inset 0 0 140px 30px rgba(0, 0, 0, .65);
+  }
+  #vineta.peligro { animation: latido 1.1s ease-in-out infinite; }
+  #vineta.peligro.bomba { animation-duration: .5s; }
+  @keyframes latido {
+    0%, 100% { box-shadow: inset 0 0 140px 30px rgba(0, 0, 0, .65), inset 0 0 60px 8px  rgba(255, 40, 30, .25); }
+    50%      { box-shadow: inset 0 0 140px 30px rgba(0, 0, 0, .65), inset 0 0 100px 26px rgba(255, 40, 30, .65); }
+  }
+
+  /* Panel de texto, debajo de la foto */
+  #panel {
+    flex: none; max-height: 48%; overflow-y: auto;
+    padding: 14px clamp(14px, 3vw, 28px) 18px;
+    background: #101215; border-top: 1px solid #2a2e35;
+  }
+  #titulo { margin: 0 0 6px; font-size: clamp(20px, 4vw, 28px); }
+  #texto  { margin: 0; font-size: clamp(15px, 2.3vw, 19px); line-height: 1.45; max-width: 65ch; }
+  #texto.aviso { color: #ffd37a; }
+
+  /* CAMBIO: los botones van en el MEDIO de la foto y aparecen con un fundido */
+  #botones {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 12px; padding: 12px; pointer-events: none;
+  }
+  #botones button {
+    pointer-events: auto; max-width: 90%;
+    padding: 13px 22px; font-size: clamp(15px, 2.4vw, 19px); font-family: inherit;
+    font-weight: 700; letter-spacing: .3px;
+    background: rgba(12, 14, 18, .72); color: #f2efe6;
+    border: 2px solid rgba(255, 255, 255, .55); border-radius: 10px; cursor: pointer;
+    backdrop-filter: blur(4px); box-shadow: 0 4px 18px rgba(0, 0, 0, .5);
+    visibility: hidden; opacity: 0;
+    transition: opacity .3s, background .2s, color .2s, transform .15s;
+  }
+  #botones button.visible { visibility: visible; opacity: 1; }
+  #botones button:hover { background: rgba(255, 211, 122, .95); color: #15171a; border-color: #ffd37a; transform: translateY(-2px); }
+  #botones button:focus-visible { outline: 3px solid #ffd37a; outline-offset: 2px; }
+  /* navegación: lleva una flecha dibujada con CSS */
+  #botones button.nav::after {
+    content: ""; display: inline-block; width: .5em; height: .5em; margin-left: .7em;
+    border-top: 3px solid currentColor; border-right: 3px solid currentColor; transform: rotate(45deg);
+  }
+  /* opción de diálogo del jugador: celeste, con "Vos:" adelante */
+  #botones button.opcion {
+    text-align: left; max-width: min(620px, 90%); font-weight: 600;
+    border-color: #7fc4ff; background: rgba(10, 24, 44, .8);
+  }
+  #botones button.opcion::before { content: "Vos: "; color: #7fc4ff; font-weight: 800; }
+  #botones button.opcion:hover { background: rgba(127, 196, 255, .95); color: #0b1b2e; border-color: #fff; }
+  #botones button.opcion:hover::before { color: #0b1b2e; }
+  /* acción (golpear, agarrar, empezar...): dorado y destacado */
+  #botones button.accion { background: #ffd37a; color: #15171a; border-color: #fff; box-shadow: 0 0 22px rgba(255, 211, 122, .55); }
+  #botones button.accion:hover { background: #fff; }
+  /* volver: más chico y discreto */
+  #botones button.secundario {
+    padding: 9px 16px; font-size: clamp(12px, 1.8vw, 14px); font-weight: 600;
+    background: rgba(12, 14, 18, .5); border-color: rgba(255, 255, 255, .3);
+  }
+
+  /* CAMBIO: casilla en el medio con el texto principal (explicación de la situación) */
+  #casilla {
+    display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -56%);
+    width: min(640px, 90%); max-height: 70%; overflow-y: auto; text-align: center;
+    padding: clamp(14px, 3vw, 26px);
+    background: rgba(10, 12, 15, .88); border: 2px solid #ffd37a; border-radius: 14px;
+  }
+  #casilla h2 { margin: 0 0 10px; font-size: clamp(22px, 4vw, 32px); }
+  #casilla p  { margin: 0 0 10px; font-size: clamp(15px, 2.3vw, 19px); line-height: 1.5; }
+  #casilla .destacado { display: block; margin-top: 6px; font-size: clamp(17px, 2.8vw, 24px); font-weight: bold; color: #ffe27a; }
+  body.conCasilla #casilla { display: block; }
+  body.conCasilla #panel { display: none; }                    /* el texto ya está en la casilla */
+  body.conCasilla #botones { flex-direction: row; flex-wrap: wrap; justify-content: center; align-content: flex-end; padding-bottom: 20px; }  /* el botón queda debajo de la casilla */
+
+  /* CAMBIO: objetos conseguidos, abajo a la derecha, con imágenes chicas */
+  #inventario {
+    position: absolute; right: 12px; bottom: 12px; z-index: 5;
+    display: flex; gap: 10px; pointer-events: none;
+  }
+  #inventario .item {
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+    padding: 6px 10px; background: rgba(0, 0, 0, .65);
+    border: 2px solid #ffd37a; border-radius: 10px;
+  }
+  #inventario img   { width: clamp(36px, 7vw, 56px); height: clamp(36px, 7vw, 56px); object-fit: contain; }
+  #inventario .item.sin-icono .nombre { font-size: clamp(14px, 2.2vw, 18px); padding: 8px 4px; }
+  #inventario .nombre { font-size: clamp(10px, 1.5vw, 12px); font-weight: bold; color: #ffd37a; text-transform: uppercase; letter-spacing: 1px; }
+
+  /* PERSECUCIÓN: los botones cambian de lugar (saltan de una posición a otra, sin deslizarse) */
+  #botones.persecucion { display: block; padding: 0; }
+  #botones.persecucion button { position: absolute; left: 0; top: 0; width: max-content; }
+
+  /* Diálogo de CES: nombre arriba y texto que se escribe letra por letra */
+  #dialogo {
+    display: none; position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+    width: min(760px, 92%); padding: 20px 20px 16px; z-index: 4; cursor: pointer;
+    background: rgba(8, 10, 14, .92); border: 2px solid #ffd37a; border-radius: 12px;
+  }
+  #dialogo .quien {
+    position: absolute; top: -16px; left: 18px; padding: 2px 16px;
+    background: #ffd37a; color: #15171a; border-radius: 6px;
+    font-weight: 900; letter-spacing: 3px; font-size: clamp(14px, 2vw, 17px);
+  }
+  #dialogo .linea { margin: 0; min-height: 3em; font-size: clamp(16px, 2.6vw, 21px); line-height: 1.45; }
+  #dialogo .linea.aviso { color: #ffd37a; }
+  body.conDialogo #dialogo { display: block; }
+  body.conDialogo #panel { display: none; }
+  body.conDialogo #inventario { bottom: auto; top: 12px; }   /* sube para no quedar tapado por el diálogo */
+
+  #aviso {
+    position: fixed; top: 64px; left: 50%; transform: translateX(-50%);
+    background: #b8332a; padding: 12px 22px; border-radius: 8px;
+    display: none; z-index: 20; max-width: 90vw; text-align: center;
+  }
+  .temblor { animation: temblor .4s; }
+  @keyframes temblor {
+    0%,100% { transform: translate(0); }
+    20% { transform: translate(-8px, 4px); } 40% { transform: translate(8px, -4px); }
+    60% { transform: translate(-6px, -3px); } 80% { transform: translate(6px, 3px); }
+  }
+  @media (prefers-reduced-motion: reduce) { .temblor, #timer.rojo, #vineta.peligro { animation: none; } }
+</style>
+</head>
+<body>
+
+<div id="hud">
+  <span id="timer">4:00</span>
+  <span id="objetivo"></span>
+  <span id="relleno"></span>
+</div>
+<div id="aviso"></div>
+
+<div id="escena">
+  <div id="foto"><div class="capa"></div>
+    <div class="capa"></div>
+    <div id="vineta"></div>
+    <div id="casilla"><h2 id="casillaTitulo"></h2><div id="casillaTexto"></div><span id="casillaDestacado" class="destacado"></span></div>
+    <div id="dialogo"><span class="quien">CES</span><p class="linea" id="dialogoTexto"></p></div>
+    <div id="botones"></div>
+    <div id="inventario"></div>
+  </div>
+  <section id="panel">
+    <h1 id="titulo"></h1>
+    <p id="texto"></p>
+  </section>
+</div>
+
+<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+<script>
+/* =====================================================
+   CONFIGURACIÓN
+   ===================================================== */
+const TIEMPO_INICIAL = 240;   // segundos del cronómetro principal
+const TIEMPO_BOMBA   = 30;    // segundos de la cuenta final
+const SEGUNDOS_ESCALERA_DERRUMBADA = 4;
+const SEGUNDOS_PASILLO_COCINA = 3;   // cuánto se ve el pasillo de vuelta antes de llegar a la puerta principal
+const BOTONES_APARECEN_SEG = 0.5;   // los botones aparecen medio segundo después de la foto
+const MOVER_CADA_PERSECUCION_SEG = 2;   // en la persecución (cuenta de la bomba) los botones cambian de lugar cada tantos segundos
+// El juego prueba estas extensiones en orden hasta encontrar la foto
+const EXTENSIONES = ["jpeg", "jpg", "png", "webp"];
+
+// Escenas cuya foto tiene OTRO nombre:  "escena": "nombre del archivo (sin extensión)"
+// Si no están seguros del nombre, pueden poner una lista: "escena": ["nombre1", "nombre2"]
+const NOMBRE_FOTO = {
+  escalerasderrubadas: "escalerasderrumbadas",
+  escalera2subir:      "escalerassubir2",
+  escalerasvuelta2:    "pescalerasvuelta2",
+  escalerasvuelta3:    "escalerasvuelta3",
+  puertapozogolpe:     "puertapozoungolpe",
+  puertagolpefinal:    "puertapozogolpefinal",
+  cesenojadorobot:     ["cesrobotenojado", "cesroborenojado"],
+  pasillodevueltacocina: ["pasillodevueltacocina", "passilodevueltacocina", "pasillovueltacocina"]
+};
+
+/* =====================================================
+   ESTADO
+   ===================================================== */
+const estado = {
+  sabePistaCes: false,   // leyó la nota de la caja de llaves
+  sabeMate: false,       // CES le dijo que necesita mate
+  tieneMascara: false,
+  tieneMate: false,
+  tieneLlave: false,
+  golpes: 0,             // golpes dados a la puerta del pozo (0 a 4)
+  pistas: { cartel: false, computadora: false, papel: false, ruido: false }   // pistas sobre CES
+};
+const TOTAL_PISTAS = 4;
+let segundosJugados = 0;   // para las estadísticas finales
+
+let tiempo = TIEMPO_INICIAL;
+let pausado = true;
+let modoBomba = false;
+let reloj = null;
+let temporizadorAuto = null;
+let temporizadorBotones = null;
+let intervaloMover = null;
+let temporizadorEscritura = null;
+let ultimoClick = null;   // dónde se hizo el último click (para que los botones nuevos no aparezcan justo ahí)
+
+/* =====================================================
+   ESCENAS
+   esc(id, titulo, texto, botones, extra)
+     id      -> también es el nombre de la foto: img/<id>.jpg
+     botones -> lista de ir(texto, destino, condicion, accion)
+     extra   -> { entra: función, img: "otraFoto" }
+   ===================================================== */
+const ESCENAS = {};
+function esc(id, titulo, texto, botones, extra) {
+  ESCENAS[id] = Object.assign({ titulo, texto, botones }, extra || {});
+}
+const ir = (texto, a, si, hace) => ({ texto, a, si, hace });
+// Opción de diálogo del jugador: CES responde según lo que elija
+const opcion = (texto, a, si, hace) => ({ texto, a, si, hace, clase: "opcion" });
+// Respuesta de CES a una opción: usa la foto "foto" y sigue a la escena "siguiente"
+function respuesta(id, foto, texto, siguiente) {
+  esc(id, "CES", texto, [ ir("Siguiente", siguiente) ], { img: foto });
+}
+
+// ---------- INICIO ----------
+esc("escuela", "EEST N.º 1", "",
+  [ ir("Empezar", "escalerasderrubadas", null, empezarJuego) ],
+  { casilla: {
+      parrafos: [
+        "Es un día más en la EEST N.º 1, hasta que el edificio empieza a derrumbarse sin aviso. Las paredes crujen, cae polvo del techo y las salidas se están cerrando.",
+        "Para peor, la puerta principal está cerrada con llave y nadie sabe dónde está. Vas a tener que recorrer la escuela, seguir las pistas y juntar los objetos que necesites para salir.",
+        "Y algo te dice que esto no fue un accidente..."
+      ],
+      destacado: () => "Tenés " + (TIEMPO_INICIAL / 60) + " minutos para escapar antes de que la escuela se derrumbe por completo."
+  } });
+
+esc("escalerasderrubadas", "Escalera derrumbada",
+  "La escalera por la que bajaste se vino abajo. No hay vuelta atrás.",
+  [], { entra: () => { temblor(); autoAvanzar("inicio", SEGUNDOS_ESCALERA_DERRUMBADA); } });
+
+esc("inicio", "Planta baja",
+  "El pasillo está lleno de polvo. La salida está al fondo.",
+  [ ir("Dirigirse hacia la puerta principal", "puertaprincipal") ]);
+
+// ---------- PUERTA PRINCIPAL ----------
+esc("puertaprincipal", "Puerta principal",
+  () => estado.tieneLlave
+    ? "Tenés la llave. ¡Abrí la puerta!"
+    : "[!] La puerta está cerrada con llave. Necesitás encontrarla.",
+  [
+    ir("Ir a la dirección", "puertadireccion"),
+    ir("Subir por las escaleras", "escalerassubir", () => estado.sabePistaCes),
+    ir("Ir hacia el pasillo de la cocina", "escalerasvuelta3", () => estado.sabeMate && !estado.tieneMate),
+    ir("Usar la llave y salir", "victoria", () => estado.tieneLlave)
+  ]);
+
+esc("puertadireccion", "Puerta de dirección",
+  "Ahí se guardan las llaves del colegio.",
+  [ ir("Entrar a la caja de llaves", "cajallaves"), ir("Volver", "puertaprincipal") ]);
+
+esc("cajallaves", "Caja de llaves",
+  "La llave de la puerta principal no está. Hay una nota: «La última persona que la tuvo fue CES».",
+  [ ir("Volver a la puerta principal", "puertaprincipal") ],
+  { entra: () => { estado.sabePistaCes = true; objetivo("Buscá a CES en la planta alta"); } });
+
+// ---------- RECORRIDO DE IDA (hacia el taller de CES) ----------
+const IDA = [
+  ["escalerassubir",  "Escaleras",                 "La segunda escalera, al lado de la puerta principal, sigue en pie."],
+  ["escaleras2subir", "Escaleras",                 "Seguís subiendo."],
+  ["pasilloarriba1",  "Pasillo de planta alta",    "El pasillo del primer piso."],
+  ["pasilloarriba2",  "Pasillo de planta alta",    "Más adelante está la preceptoría."],
+  ["puertapreceptora","Puerta de preceptoría",     "Pasás frente a la preceptoría."],
+  ["pasilloarriba4",  "Pasillo de planta alta",    "Seguís por el pasillo."],
+  ["pasilloarriba5",  "Pasillo de planta alta",    "El techo cruje."],
+  ["pasilloarriba6",  "Pasillo de planta alta",    "Ya falta poco."],
+  ["pasillopuertaces","Pasillo del taller de CES", "Llegaste al pasillo del taller de CES."],
+  ["puertaces1",      "Taller de CES",             "Te acercás a la puerta del taller."]
+];
+const ANTES_DE_IDA = "puertaprincipal";
+IDA.forEach((p, i) => {
+  const anterior  = i === 0 ? ANTES_DE_IDA : IDA[i - 1][0];
+  const siguiente = i === IDA.length - 1 ? "puertaces2" : IDA[i + 1][0];
+  esc(p[0], p[1], p[2], [ ir("Avanzar", siguiente), ir("Volver", anterior) ]);
+});
+
+// ---------- PUERTA DE CES ----------
+esc("puertaces2", "Puerta del taller de CES",
+  () => estado.tieneLlave
+    ? "No hay tiempo. ¡Corré!"
+    : (estado.tieneMate ? "Traés el mate. Ahora sí." : "Estás frente a la puerta del taller de CES."),
+  [
+    ir("Tocar la puerta", () => estado.tieneMate ? "ceschill" : "cesmirandoqonda", () => !estado.tieneLlave),
+    ir("Bajar por el pasillo de vuelta", "pasillovuelta", () => estado.sabeMate),
+    ir("Volver", "puertaces1", () => !estado.sabeMate)
+  ]);
+
+// Sin mate: CES te echa
+esc("cesmirandoqonda", "CES", "CES: ¿Qué hacés acá? No deberías estar en este sector.", [
+  opcion("Busco la llave de la puerta principal.", "cesRespLlave"),
+  opcion("La escuela se está derrumbando. ¿No lo notaste?", "cesRespDerrumbe"),
+  opcion("Me dijeron que la última persona con la llave fuiste vos.", "cesRespAcusar")
+]);
+respuesta("cesRespLlave", "cesenlapuerta", "CES: No tengo idea de dónde está la llave. JA, JA, JA.", "cesindicandomate");
+respuesta("cesRespDerrumbe", "cesenlapuerta", "CES: La escuela está perfectamente... digo, está en peligro. Muy en peligro.", "cesindicandomate");
+respuesta("cesRespAcusar", "cesenlapuerta", "CES: ¿Yo? Qué ridículo... bueno, quizás la tuve en algún momento. Pero ahora no la tengo.", "cesindicandomate");
+esc("cesindicandomate", "CES",
+  "[!] CES: Podés entrar si traés mate. Fijate en la cocina, seguro que hay uno.",
+  [ ir("Siguiente", "ceshechando") ],
+  { entra: () => { estado.sabeMate = true; objetivo("Conseguí un mate en la cocina"); } });
+esc("ceshechando", "CES te echa", "CES: Y no vuelvas sin el mate. ¡Ahora, afuera!",
+  [ ir("Irse", "pasillovuelta") ]);
+
+// ---------- RECORRIDO DE VUELTA (también es el camino de escape final) ----------
+const VUELTA = [
+  ["pasillovuelta",          "Pasillo de vuelta",   "Dejás atrás el taller de CES."],
+  ["pasillovuelta2",         "Pasillo de vuelta",   "Seguís por el pasillo."],
+  ["pasillovuelta3",         "Pasillo de vuelta",   "Se caen pedazos de techo."],
+  ["pasillovuelta4",         "Pasillo de vuelta",   "Ya se ven las escaleras."],
+  ["pasillovueltaescaleras", "Escaleras",           "Llegás a las escaleras."],
+  ["escalerasvuelta2",       "Escaleras",           "Bajás."],
+  ["escalerasvuelta3",       "Escaleras",           "Llegás a la planta baja."]
+];
+VUELTA.forEach((p, i) => {
+  const anterior = i === 0 ? "puertaces2" : VUELTA[i - 1][0];
+  const botones = [];
+  if (i < VUELTA.length - 1) {
+    botones.push(ir("Avanzar", VUELTA[i + 1][0]));
+  } else {
+    // escalerasvuelta3 es el cruce: cocina o puerta principal
+    botones.push(ir("Ir hacia la cocina", "pasillococina"));
+    botones.push(ir("Ir a la puerta principal", "puertaprincipal"));
+  }
+  botones.push(ir("Volver", anterior));
+  esc(p[0], p[1], p[2], botones);
+});
+
+// ---------- COCINA (puerta, siempre bloqueada por gas) ----------
+esc("pasillococina", "Pasillo de la cocina", "Un olor raro empieza a sentirse.",
+  [ ir("Avanzar", "pasillococina2"), ir("Volver", "escalerasvuelta3") ]);
+
+esc("pasillococina2", "Pasillo de la cocina", "La cocina está justo adelante. A un costado, un pasillo lleva al pozo.",
+  [ ir("Ir a la cocina", "cocina"), ir("Ir hacia el pozo", "pasillopozo2"), ir("Volver", "pasillococina") ]);
+
+esc("cocina", "Cocina",
+  "[!] Hay una fuga de gas. No podés ingresar sin máscara. Hay una en el pozo.",
+  [ ir("Ir hacia el pozo", "pasillopozo2"), ir("Volver", "pasillococina2") ],
+  { entra: () => { if (!estado.tieneMascara) objetivo("Buscá la máscara de gas en el pozo"); } });
+
+// ---------- POZO ----------
+esc("pasillopozo2", "Pasillo hacia el pozo", "Un pasillo oscuro lleva hasta el pozo.",
+  [ ir("Avanzar", "escaleraspozo") ]);
+
+esc("escaleraspozo", "Escaleras del pozo", "Una escalera baja hasta el pozo.",
+  [ ir("Descender", "puertapozo") ]);
+
+esc("puertapozo", "Pozo",
+  () => estado.tieneMascara
+    ? "Ya tenés la máscara. Más adelante hay un pasillo que conecta con la cocina."
+    : "Ves una máscara de gas guardada en un armario.",
+  [
+    ir("Agarrar la máscara", "puertapozo", () => !estado.tieneMascara, () => {
+      if (estado.tieneMascara) return;      // no se puede agarrar dos veces
+      estado.tieneMascara = true; actualizarInventario();
+      objetivo("Usá el pasillo del pozo para llegar a la cocina");
+      avisar("Conseguiste la máscara de gas");
+    }),
+    ir("Avanzar por el pasillo", "pasillopozo", () => estado.tieneMascara)
+  ]);
+
+esc("pasillopozo", "Pasillo del pozo", "Con la máscara ya podés respirar.",
+  [ ir("Avanzar", "pasillosecundariopozo") ]);
+
+// ---------- PUERTA BLOQUEADA: 4 golpes, una foto por golpe ----------
+const FOTOS_BLOQUEO = ["puertapozobloqueada", "puertapozogolpe", "puertapozo2golpes", "puertagolpefinal", "puertamovermetal"];
+const destinoBloqueo = () => FOTOS_BLOQUEO[estado.golpes];
+
+esc("pasillosecundariopozo", "Pasillo secundario del pozo", "Este pasillo lleva directo a la cocina.",
+  [ ir("Avanzar", destinoBloqueo) ]);
+
+function golpear(n, siguiente) {
+  return ir("Golpear", siguiente, null, () => { estado.golpes = n; });
+}
+esc("puertapozobloqueada", "Camino bloqueado", "[!] El camino está bloqueado. Rompelo a golpes.",
+  [ golpear(1, "puertapozogolpe") ]);
+esc("puertapozogolpe", "Camino bloqueado", "Algo cedió. ¡Seguí golpeando!",
+  [ golpear(2, "puertapozo2golpes") ]);
+esc("puertapozo2golpes", "Camino bloqueado", "Ya casi.",
+  [ golpear(3, "puertagolpefinal") ]);
+esc("puertagolpefinal", "Camino bloqueado", "¡Un golpe más!",
+  [ golpear(4, "puertamovermetal") ]);
+esc("puertamovermetal", "Camino despejado", "La estructura de metal quedó torcida. Ya se puede pasar.",
+  [ ir("Pasar a la cocina", "cocinaMate") ]);
+
+// ---------- COCINA POR DENTRO ----------
+esc("cocinaMate", "Cocina",
+  () => estado.tieneMate
+    ? "Ya tenés el mate. Volvé al taller de CES."
+    : "Por fin adentro. Sobre la mesada hay un mate.",
+  [
+    ir("Agarrar el mate", "pasillodevueltacocina", () => !estado.tieneMate, () => {
+      if (estado.tieneMate) return;         // no se puede agarrar dos veces
+      estado.tieneMate = true; actualizarInventario();
+      objetivo("Volvé al taller de CES");
+      avisar("Conseguiste el mate");
+    }),
+    ir("Avanzar", "pasillodevueltacocina", () => estado.tieneMate)
+  ],
+  { img: "cocina" });
+
+// Con el mate en la mano, el recorrido se acorta: pasillo de vuelta y directo a la puerta principal
+esc("pasillodevueltacocina", "Pasillo de vuelta", "Con el mate en la mano, volvés hacia la puerta principal.",
+  [], { entra: () => autoAvanzar("puertaprincipal", SEGUNDOS_PASILLO_COCINA) });   // usa la misma foto que "cocina"
+
+// ---------- PISTAS SOBRE CES (opcionales: se cuentan en las estadísticas) ----------
+const contarPistas = () => Object.values(estado.pistas).filter(Boolean).length;
+const descubrir = clave => { estado.pistas[clave] = true; };
+const textoPista = () => "Pista descubierta (" + contarPistas() + " de " + TOTAL_PISTAS + ")";
+
+// Cada pista usa la foto de la escena donde se encuentra y se muestra en la casilla central
+esc("pistaPapel", "Papel sobre el escritorio", "", [ ir("Seguir", "puertadireccion") ], {
+  img: "puertadireccion",
+  casilla: { parrafos: [
+    "Entre los papeles del escritorio hay una hoja arrugada, escrita a mano con letras grandes:",
+    "«PROYECTO C.E.S. – FASE FINAL»",
+    "No dice nada más. ¿Qué proyecto será?" ], destacado: textoPista } });
+
+esc("pistaComputadora", "Computadora encendida", "", [ ir("Seguir", "puertapreceptora") ], {
+  img: "puertapreceptora",
+  casilla: { parrafos: [
+    "Una computadora está encendida, aunque no debería funcionar. En la pantalla parpadean mensajes extraños:",
+    "«DERRUMBE PROGRAMADO: 87 %»   «NO INTERRUMPIR»   «C.E.S. EN LÍNEA»" ], destacado: textoPista } });
+
+esc("pistaCartel", "Cartel en la puerta", "", [ ir("Seguir", "puertaces1") ], {
+  img: "puertaces1",
+  casilla: { parrafos: [
+    "Hay un cartel pegado con cinta en la puerta del taller, escrito con letras rojas:",
+    "«NO INGRESAR AL TALLER»" ], destacado: textoPista } });
+
+// Se suman a escenas que ya existían (el ruido metálico se oye solo al llegar al pasillo del taller)
+ESCENAS.puertadireccion.botones.splice(1, 0, ir("Revisar el escritorio", "pistaPapel", () => !estado.pistas.papel, () => descubrir("papel")));
+ESCENAS.puertapreceptora.botones.splice(1, 0, ir("Revisar la computadora", "pistaComputadora", () => !estado.pistas.computadora, () => descubrir("computadora")));
+ESCENAS.puertaces1.botones.splice(1, 0, ir("Leer el cartel de la puerta", "pistaCartel", () => !estado.pistas.cartel, () => descubrir("cartel")));
+ESCENAS.pasillopuertaces.texto = "Llegaste al pasillo del taller de CES. Desde adentro llega un ruido metálico, como de engranajes.";
+ESCENAS.pasillopuertaces.entra = () => {
+  if (!estado.pistas.ruido) avisar("Se escucha un ruido metálico cerca del taller...");
+  descubrir("ruido");
+};
+
+// Cuando CES se revela como robot, el jugador recuerda las pistas que encontró
+esc("recuerdos", "Ahora todo tiene sentido", "", [ ir("Siguiente", "cestobotenojado") ], {
+  img: "cesenojadorobot",
+  casilla: { parrafos: () => {
+    const frases = {
+      cartel: "El cartel de «NO INGRESAR AL TALLER».",
+      computadora: "Los mensajes extraños de la computadora de la preceptoría.",
+      papel: "La hoja que decía «PROYECTO C.E.S. – FASE FINAL».",
+      ruido: "El ruido metálico que salía del taller, como de engranajes."
+    };
+    const vistas = Object.keys(frases).filter(k => estado.pistas[k]).map(k => "- " + frases[k]);
+    const faltan = TOTAL_PISTAS - vistas.length;
+    return ["Las piezas empiezan a encajar. Te acordás de:", ...vistas,
+      faltan === 0 ? "Estaba todo a la vista." : "Había " + faltan + (faltan === 1 ? " pista más escondida" : " pistas más escondidas") + " por la escuela."];
+  } } });
+
+// ---------- DIÁLOGO FINAL CON CES (cronómetro pausado) ----------
+// De las pistas que encontró, el jugador puede mencionar hasta dos (las más incriminantes primero)
+const ORDEN_PISTAS = ["papel", "computadora", "cartel", "ruido"];
+const pistasParaHablar = () => ORDEN_PISTAS.filter(k => estado.pistas[k]).slice(0, 2);
+
+esc("ceschill", "Taller de CES", "CES: Ahh, trajiste el mate. Pasá, pasá, tranqui.", [
+  opcion("Acá está tu mate. Ahora dame la llave.", "cesRespLlave2"),
+  opcion("¿Por qué se está cayendo la escuela?", "cesRespPorque"),
+  opcion("Encontré un papel que decía «PROYECTO C.E.S.».", "cesRespPapel", () => pistasParaHablar().includes("papel")),
+  opcion("La computadora de la preceptoría hablaba de un derrumbe programado.", "cesRespCompu", () => pistasParaHablar().includes("computadora")),
+  opcion("Vi el cartel de «NO INGRESAR AL TALLER».", "cesRespCartel", () => pistasParaHablar().includes("cartel")),
+  opcion("Escuché ruidos metálicos acá adentro. ¿Qué escondés?", "cesRespRuido", () => pistasParaHablar().includes("ruido"))
+], { entra: () => { pausado = true; } });
+respuesta("cesRespLlave2", "ceschill", "CES: Qué apurado... la llave la vas a tener. Primero escuchame un segundo.", "cespercatado");
+respuesta("cesRespPorque", "ceschill", "CES: Ay, esas cosas pasan... edificio viejo, humedad, ya sabés.", "cespercatado");
+respuesta("cesRespPapel", "cespercatado", "CES: ¿Esa hoja? Debería haberla guardado mejor...", "cespercatado");
+respuesta("cesRespCompu", "cespercatado", "CES: ¿La computadora? Qué raro, la había apagado... digo, no sé de qué hablás.", "cespercatado");
+respuesta("cesRespCartel", "cespercatado", "CES: Ese cartel es para los curiosos. Como vos.", "cespercatado");
+respuesta("cesRespRuido", "cespercatado", "CES: Ruidos... sí, es el aire acondicionado. Está viejo.", "cespercatado");
+esc("cespercatado", "CES se percata", "CES: Mejor cambiemos de tema. Andate, la escuela se está cayendo a pedazos.",
+  [ ir("Siguiente", "cesdialogo2") ]);
+esc("cesdialogo2", "CES", "CES: Jeje... en realidad no se está cayendo sola.",
+  [ ir("Siguiente", "cesdialogo1") ]);
+esc("cesdialogo1", "CES", "CES: Yo planeé todo el derrumbe de la escuela.", [
+  opcion("¿Por qué lo hiciste?", "cesRespMotivo"),
+  opcion("Estás loco. Dame la llave.", "cesRespLoco"),
+  opcion("Voy a avisarle a todos.", "cesRespAvisar")
+]);
+respuesta("cesRespMotivo", "cesdialogo1", "CES: Porque alguien tenía que hacerlo. Y ese alguien soy yo.", "cesenojado");
+respuesta("cesRespLoco", "cesdialogo1", "CES: ¿Loco? Yo soy perfectamente... funcional. JA, JA, JA.", "cesenojado");
+respuesta("cesRespAvisar", "cesdialogo1", "CES: Nadie te va a escuchar. Ya es demasiado tarde.", "cesenojado");
+esc("cesenojado", "CES enojado", "CES: ¡Y ahora que lo sabés, no te voy a dejar arruinar mi plan!",
+  [ ir("Siguiente", "cesenojadorobot") ]);
+esc("cesenojadorobot", "CES enojado: ¡es un robot!", "CES: ¿Todavía no entendés? ¡Soy un ROBOT! Y mi misión es que esta escuela desaparezca.",
+  [ ir("Siguiente", "recuerdos") ], { entra: temblor });
+esc("cestobotenojado", "CES se transforma", "CES: Tomá la llave de la puerta principal... ¡me estoy transformando en una BOMBA! ¡CORRÉ!",
+  [ ir("¡Salir corriendo!", "puertaces2", null, empezarBomba) ], { entra: temblor });
+
+// ---------- FINALES (con estadísticas) ----------
+function estadisticas() {
+  const objetos = [estado.tieneMascara, estado.tieneMate, estado.tieneLlave].filter(Boolean).length;
+  return [
+    "Tiempo jugado: " + formatear(segundosJugados),
+    "Objetos conseguidos: " + objetos + " de 3",
+    "Pistas descubiertas: " + contarPistas() + " de " + TOTAL_PISTAS
+  ];
+}
+// Reintentar salta la presentación; Volver al inicio vuelve a la pantalla de presentación
+function reintentar()     { history.replaceState(null, "", location.pathname + location.search + "#reintentar"); location.reload(); }
+function volverAlInicio() { history.replaceState(null, "", location.pathname + location.search); location.reload(); }
+
+esc("victoria", "¡FELICIDADES!", "", [ ir("Volver al inicio", "escuela", null, volverAlInicio) ], {
+  final: true,
+  entra: () => {
+    detenerReloj();
+    // Si encontraste las cuatro pistas, después de la victoria aparece el final secreto.
+    if (contarPistas() === TOTAL_PISTAS) autoAvanzar("finalCES", 3);
+  },
+  casilla: {
+    parrafos: () => ["Lograste escapar de CES y de la escuela en derrumbe. ¡Sobreviviste al desafío!", ...estadisticas()],
+    destacado: () => "Te quedaron " + tiempo + " segundos. Pasá a retirar tu chupetín." } });
+
+esc("finalCES", "La historia de la escuela", "", [
+  ir("Volver al inicio", "escuela", null, volverAlInicio)
+], {
+  final: true,
+  entra: detenerReloj,
+  casilla: {
+    parrafos: [
+      "Pero escapar no fue lo único que lograste: al reunir todas las pistas, descubriste que detrás del plan de CES también había una historia que casi nadie conocía.",
+      "La construcción de la escuela fue un proceso que llevó trabajo y organización. Con el tiempo, el edificio se fue formando para recibir a sus estudiantes y contar con los espacios necesarios para las clases y los talleres.",
+      "Durante una etapa de la historia de la institución, Dimartino fue el director de la escuela y formó parte de ese recorrido.",
+      "Ahora sabés que la escuela no es solamente el lugar donde ocurrió el derrumbe: también tiene una historia construida por las personas que la hicieron crecer."
+    ],
+    destacado: "FINAL SECRETO DESBLOQUEADO · Encontraste las 4 pistas."
+  }
+});
+
+esc("derrota", "¡PERDISTE!", "", [ ir("Reintentar", "escuela", null, reintentar), ir("Volver al inicio", "escuela", null, volverAlInicio) ], {
+  final: true, entra: () => { detenerReloj(); temblor(); },
+  casilla: { parrafos: () => ["No lograste escapar a tiempo. Explotaste junto con CES.", ...estadisticas()] } });
+
+esc("derrotaDerrumbe", "¡PERDISTE!", "", [ ir("Reintentar", "escuela", null, reintentar), ir("Volver al inicio", "escuela", null, volverAlInicio) ], {
+  final: true, entra: () => { detenerReloj(); temblor(); },
+  casilla: { parrafos: () => ["La escuela se derrumbó antes de que pudieras salir.", ...estadisticas()] } });
+
+// ---------- CONTROL: no se puede entrar a un lugar sin lo necesario ----------
+Object.assign(ESCENAS.escalerassubir, { requiere: () => estado.sabePistaCes, volverA: "puertaprincipal", sinPermiso: "Todavía no sabés a quién buscar." });
+Object.assign(ESCENAS.pasillovuelta, { requiere: () => estado.sabeMate, volverA: "puertaces2", sinPermiso: "Todavía no tenés motivo para bajar." });
+Object.assign(ESCENAS.escalerasvuelta3, { requiere: () => estado.sabeMate, volverA: "puertaprincipal", sinPermiso: "Todavía no tenés motivo para ir por ahí." });
+Object.assign(ESCENAS.pasillopozo, { requiere: () => estado.tieneMascara, volverA: "puertapozo", sinPermiso: "Sin la máscara no podés respirar ahí." });
+Object.assign(ESCENAS.cocinaMate, { requiere: () => estado.golpes >= 4, volverA: "pasillosecundariopozo", sinPermiso: "El camino sigue bloqueado." });
+Object.assign(ESCENAS.ceschill, { requiere: () => estado.tieneMate, volverA: "puertaces2", sinPermiso: "Sin mate no te dejan pasar." });
+Object.assign(ESCENAS.victoria, { requiere: () => estado.tieneLlave, volverA: "puertaprincipal", sinPermiso: "La puerta está cerrada con llave." });
+
+/* =====================================================
+   MOTOR
+   ===================================================== */
+function irA(id) {
+  clearTimeout(temporizadorAuto);
+  clearInterval(intervaloMover);
+  clearInterval(temporizadorEscritura);
+  const e = ESCENAS[id];
+  if (!e) { console.error("Escena inexistente:", id); return; }
+  if (e.requiere && !e.requiere()) {                    // faltan requisitos: no se puede entrar
+    avisar(e.sinPermiso || "Todavía no podés pasar por acá.");
+    irA(e.volverA);
+    return;
+  }
+
+  ponerFondo(id);
+
+  const c = e.casilla;
+  $("body").toggleClass("conCasilla", !!c);
+  if (c) {
+    $("#casillaTitulo").text(e.titulo);
+    $("#casillaTexto").empty().append((typeof c.parrafos === "function" ? c.parrafos() : c.parrafos).map(t => $("<p>").text(t)));
+    $("#casillaDestacado").text(typeof c.destacado === "function" ? c.destacado() : (c.destacado || ""));
+  }
+
+  $("#titulo").text(e.titulo);
+  const bruto = typeof e.texto === "function" ? e.texto() : e.texto;
+  const esAviso = bruto.startsWith("[!]");           // [!] = texto de advertencia (se ve en amarillo)
+  const limpio = esAviso ? bruto.slice(3).trim() : bruto;
+  const dialogoCes = /^CES:\s*([\s\S]*)$/.exec(limpio);   // lo que dice CES se muestra como diálogo
+  $("body").toggleClass("conDialogo", !!dialogoCes && !c);
+  if (dialogoCes) {
+    $("#texto").text("").removeClass("aviso");
+    $("#dialogoTexto").toggleClass("aviso", esAviso);
+    escribir(dialogoCes[1]);
+  } else {
+    $("#texto").text(limpio).toggleClass("aviso", esAviso);
+  }
+
+  const $b = $("#botones").empty();
+  e.botones.forEach(b => {
+    if (b.si && !b.si()) return;
+    precargar(b);
+    $("<button>").text(b.texto).addClass(b.clase || claseBoton(b.texto)).on("click", ev => {
+      ultimoClick = { x: ev.clientX, y: ev.clientY };
+      if (b.hace) b.hace();
+      irA(typeof b.a === "function" ? b.a() : b.a);
+    }).appendTo($b);
+  });
+
+  // Los botones aparecen con un fundido a los 0,5 segundos
+  clearTimeout(temporizadorBotones);
+  const persigue = modoBomba && !e.final;                 // en las pantallas finales los botones quedan quietos
+  $("#botones").toggleClass("persecucion", persigue);    // solo en la persecución se mueven
+  if (persigue) colocarBotones(false);                  // en la persecución, cada botón nace en un lugar distinto
+  temporizadorBotones = setTimeout(() => {
+    $("#botones button").addClass("visible");
+    if (persigue) iniciarMovimiento();
+  }, BOTONES_APARECEN_SEG * 1000);
+
+  if (e.entra) e.entra();
+}
+
+const FONDO_RESERVA = "linear-gradient(135deg, #2a2e35, #15171a)";
+let tokenFondo = 0;
+
+let capaActiva = 0;
+function setFoto(valor) {                       // pone la foto en la capa libre y hace el fundido
+  const capas = document.querySelectorAll("#foto .capa");
+  const nueva = capas[1 - capaActiva], vieja = capas[capaActiva];
+  nueva.style.setProperty("--img", valor);
+  nueva.classList.add("activa");
+  vieja.classList.remove("activa");
+  capaActiva = 1 - capaActiva;
+}
+
+const fotosEncontradas = {};                    // escena -> ruta de la foto (o null si no existe)
+
+function rutasDe(id) {
+  const base = (ESCENAS[id] && ESCENAS[id].img) || id;
+  const rutas = [];
+  [].concat(NOMBRE_FOTO[base] || [], base).forEach(n => EXTENSIONES.forEach(ext => rutas.push("img/" + n + "." + ext)));
+  return rutas;
+}
+
+function buscarFoto(id, listo) {
+  if (id in fotosEncontradas) { listo(fotosEncontradas[id]); return; }
+  const rutas = rutasDe(id);
+  (function probar(i) {
+    if (i >= rutas.length) {
+      console.warn("No se encontró la foto. Probé:", rutas.join("  |  "));
+      fotosEncontradas[id] = null; listo(null); return;
+    }
+    const im = new Image();
+    im.onload  = () => { fotosEncontradas[id] = rutas[i]; listo(rutas[i]); };
+    im.onerror = () => probar(i + 1);
+    im.src = encodeURI(rutas[i]);
+  })(0);
+}
+
+function ponerFondo(id) {
+  const mio = ++tokenFondo;                     // evita mezclar fotos si cambian de escena rápido
+  buscarFoto(id, ruta => {
+    if (mio !== tokenFondo) return;
+    setFoto(ruta ? `url("${encodeURI(ruta)}")` : FONDO_RESERVA);
+  });
+}
+
+function precargar(b) {                         // baja las fotos de las escenas siguientes antes de que se necesiten
+  const destino = typeof b.a === "function" ? b.a() : b.a;
+  if (ESCENAS[destino]) buscarFoto(destino, () => {});
+}
+
+// 3) Tipo de botón según su texto
+function claseBoton(t) {
+  if (/^Volver/.test(t)) return "secundario";
+  if (/Golpear|Agarrar|Usar la llave|Empezar|Reintentar|Salir corriendo|Leer|Revisar/.test(t)) return "accion";
+  return "nav";
+}
+
+// 4) Texto que se escribe letra por letra (click en la caja = mostrar todo)
+function escribir(texto) {
+  clearInterval(temporizadorEscritura);
+  const el = document.getElementById("dialogoTexto");
+  el.textContent = "";
+  let i = 0;
+  temporizadorEscritura = setInterval(() => {
+    el.textContent = texto.slice(0, ++i);
+    if (i >= texto.length) clearInterval(temporizadorEscritura);
+  }, 25);
+  document.getElementById("dialogo").onclick = () => {
+    clearInterval(temporizadorEscritura);
+    el.textContent = texto;
+  };
+}
+
+/* ---------- Botones que se mueven (solo en la persecución) ---------- */
+function iniciarMovimiento() {
+  intervaloMover = setInterval(() => {
+    colocarBotones(false);
+  }, MOVER_CADA_PERSECUCION_SEG * 1000);
+}
+
+function colocarBotones(inicial) {
+  const cont = document.getElementById("botones");
+  const W = cont.clientWidth, H = cont.clientHeight;
+  const btns = Array.from(cont.querySelectorAll("button"));
+  if (!btns.length) return;
+
+  if (inicial) {                                          // apilados en el medio
+    const GAP = 12;
+    const total = btns.reduce((a, b) => a + b.offsetHeight, 0) + GAP * (btns.length - 1);
+    let y = Math.max(0, (H - total) / 2);
+    btns.forEach(b => {
+      b.style.left = Math.max(0, (W - b.offsetWidth) / 2) + "px";
+      b.style.top  = y + "px";
+      y += b.offsetHeight + GAP;
+    });
+    return;
+  }
+
+  // Posiciones al azar dentro de la foto, sin encimarse entre sí ni tapar el inventario
+  const mx = W * 0.06, my = H * 0.12;
+  const usados = [];
+  const inv = document.getElementById("inventario");
+  if (inv.children.length) {
+    const r = inv.getBoundingClientRect(), c = cont.getBoundingClientRect();
+    usados.push({ x: r.left - c.left, y: r.top - c.top, w: r.width, h: r.height });
+  }
+  if (ultimoClick && (ultimoClick.x || ultimoClick.y)) {   // zona del último click
+    const c0 = cont.getBoundingClientRect();
+    usados.push({ x: ultimoClick.x - c0.left - 90, y: ultimoClick.y - c0.top - 50, w: 180, h: 100 });
+  }
+  const libre = (x, y, w, h) => usados.every(r =>
+    x + w + 12 <= r.x || r.x + r.w + 12 <= x || y + h + 12 <= r.y || r.y + r.h + 12 <= y);
+
+  btns.forEach(b => {
+    const w = b.offsetWidth, h = b.offsetHeight;
+    const maxX = Math.max(mx, W - w - mx), maxY = Math.max(my, H - h - my);
+    let x, y;
+    for (let n = 0; n < 60; n++) {
+      x = mx + Math.random() * (maxX - mx);
+      y = my + Math.random() * (maxY - my);
+      if (libre(x, y, w, h)) break;
+    }
+    usados.push({ x, y, w, h });
+    b.style.left = x + "px";
+    b.style.top  = y + "px";
+  });
+}
+
+$(window).on("resize", () => { if (modoBomba) colocarBotones(false); });
+
+function autoAvanzar(id, segundos) {
+  temporizadorAuto = setTimeout(() => irA(id), segundos * 1000);
+}
+
+/* ---------- Reloj ---------- */
+function empezarJuego() {
+  clearInterval(reloj);                 // por las dudas: nunca dos relojes a la vez
+  $("#hud").css("display", "flex");
+  objetivo("Salí de la escuela");
+  actualizarInventario();
+  $("#timer").text(formatear(tiempo));
+  pausado = false;
+  reloj = setInterval(() => {
+    if (pausado) return;
+    tiempo--;
+    segundosJugados++;
+    $("#timer").text(formatear(tiempo));
+    actualizarPeligro();
+    if (tiempo <= 0) {
+      detenerReloj();
+      irA(modoBomba ? "derrota" : "derrotaDerrumbe");
+    }
+  }, 1000);
+}
+
+function empezarBomba() {
+  if (modoBomba) return;                // la bomba solo arranca una vez
+  estado.tieneLlave = true;
+  actualizarInventario();
+  modoBomba = true;
+  tiempo = TIEMPO_BOMBA;               // mismo reloj, nuevo valor
+  $("#timer").text(formatear(tiempo)).addClass("rojo");
+  actualizarPeligro();
+  objetivo("¡Llegá a la puerta principal!");
+  pausado = false;
+}
+
+function detenerReloj() {
+  clearInterval(reloj); pausado = true;
+  document.getElementById("vineta").classList.remove("peligro", "bomba");
+}
+function actualizarPeligro() {                 // borde rojo que late: último minuto y persecución
+  const v = document.getElementById("vineta");
+  v.classList.toggle("peligro", modoBomba || tiempo <= 60);
+  v.classList.toggle("bomba", modoBomba);
+}
+
+/* ---------- Utilidades ---------- */
+function formatear(s) {
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}
+function objetivo(t) { $("#objetivo").text(t); }
+// Objetos del inventario. archivo = nombre de la imagen en img/ (.webp); sin archivo se muestra solo el nombre
+const OBJETOS = {
+  mascara: { archivo: "mascara", nombre: "Máscara" },
+  mate:    { archivo: "mate",    nombre: "Mate" },
+  llave:   { archivo: null,      nombre: "Llave" }
+};
+
+function crearObjeto(o) {
+  const $item = $('<div class="item">');
+  if (o.archivo) {
+    $("<img>", { src: "img/" + o.archivo + ".webp", alt: o.nombre })
+      .on("error", function () { $(this).remove(); $item.addClass("sin-icono"); })   // si falta la imagen, queda solo el nombre
+      .appendTo($item);
+  } else {
+    $item.addClass("sin-icono");
+  }
+  return $item.append($('<span class="nombre">').text(o.nombre));
+}
+
+function actualizarInventario() {
+  const $inv = $("#inventario").empty();
+  if (estado.tieneMascara) $inv.append(crearObjeto(OBJETOS.mascara));
+  if (estado.tieneMate)    $inv.append(crearObjeto(OBJETOS.mate));
+  if (estado.tieneLlave)   $inv.append(crearObjeto(OBJETOS.llave));
+}
+function avisar(t) {
+  $("#aviso").stop(true, true).text(t).fadeIn(200).delay(2500).fadeOut(300);
+}
+function temblor() {
+  $("body").removeClass("temblor");
+  void document.body.offsetWidth;
+  $("body").addClass("temblor");
+}
+
+$(document).ready(() => {
+  // Atajo para probar la persecución sin jugar todo: abrir  index.html#persecucion
+  if (location.hash === "#persecucion") {
+    Object.assign(estado, { sabePistaCes: true, sabeMate: true, tieneMascara: true, tieneMate: true });
+    empezarJuego();
+    empezarBomba();
+    irA("puertaces2");
+    return;
+  }
+  if (location.hash === "#reintentar") {            // reintentar: salta la presentación
+    empezarJuego();
+    irA("escalerasderrubadas");
+    return;
+  }
+  irA("escuela");
+});
+</script>
+</body>
+</html>
